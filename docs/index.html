@@ -578,6 +578,22 @@ legend { padding: 0; }
 .rcpt hr { border: 0; border-top: 1px dashed var(--border-strong); margin: 6px 0; }
 .alt { font-size: calc(11px * var(--ts)); font-weight: 800; color: var(--accent); background: var(--accent-soft); padding: 2px 7px; border-radius: 6px; margin-left: 4px; vertical-align: 1px; }
 .saved { margin-top: 8px; font-size: calc(13px * var(--ts)); color: var(--done); background: var(--done-soft); border-radius: 10px; padding: 7px 10px; line-height: 1.4; }
+.gaps { padding: 2px 0; }
+.gap { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+.gap + .gap { border-top: 1px dashed var(--line); }
+.gap .x { width: 20px; height: 20px; border-radius: 50%; background: var(--danger); color: var(--surface); display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.gap .t { flex: 1; min-width: 0; font-size: calc(15px * var(--ts)); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.gap .t i { font-style: normal; font-weight: 500; font-size: calc(13px * var(--ts)); color: var(--muted); }
+.gap.off .t b { text-decoration: line-through; color: var(--muted); font-weight: 500; }
+.gap.off .x { opacity: 0.4; }
+.gapdrop { min-height: 36px; padding: 0 8px; margin-right: -8px; font-size: calc(13px * var(--ts)); font-weight: 700; color: var(--accent); border-radius: 10px; flex: 0 0 auto; }
+.gapmore, .gapnudge { display: block; min-height: 32px; padding: 4px 0; font-size: calc(13px * var(--ts)); font-weight: 700; color: var(--accent); text-align: start; }
+.gapfoot { font-size: calc(12px * var(--ts)); color: var(--muted); padding-top: 2px; }
+.stage-head small .short { color: var(--danger); font-weight: 700; }
+.stage-head small .all { color: var(--done); font-weight: 700; }
+.ln-missed { align-self: flex-start; margin-top: 2px; font-size: calc(12px * var(--ts)); font-weight: 700; color: var(--accent-ink); background: var(--accent-soft); padding: 1px 7px; border-radius: 6px; }
+.carried { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; font-weight: 600; }
+.carried .ln-missed { align-self: center; margin: 0; }
 .why { font-size: calc(13px * var(--ts)); color: var(--muted); line-height: 1.45; padding: 0 4px; overflow-wrap: anywhere; }
 .otherbar { width: 100%; display: flex; align-items: center; gap: 8px; padding: 12px 14px; min-height: 48px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--border); font-size: calc(14px * var(--ts)); font-weight: 700; text-align: start; }
 .otherbar .muted { flex: 1; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3388,7 +3404,7 @@ if (PREVIEW) {
 // through mutate() like tasks do; each reply carries the whole shopping state, which is small.
 // "Get prices" only asks a Claude to compare stores. Nothing here ever places an order.
 
-const shop = { q: '', itemId: null, basket: '', form: null, loading: false, error: '', ids: new Map(), seq: 0, stage: '', othersOpen: false };
+const shop = { q: '', itemId: null, basket: '', form: null, loading: false, error: '', ids: new Map(), seq: 0, stage: '', othersOpen: false, gapsOpen: false };
 const shopId = (id) => shop.ids.get(Number(id)) || Number(id);
 const shopData = (data = state.data) => (data && data.shopping) || null;
 const itemIn = (s, id) => s.items.find((i) => i.id === shopId(id));
@@ -3713,15 +3729,15 @@ function whoDot(name) {
   return `<span class="who ${ownerClass(name)}" role="img" aria-label="Added by ${esc(name)}" title="Added by ${esc(name)}">${esc(name.charAt(0).toUpperCase())}</span>`;
 }
 
-function itemMain(i) {
+function itemMain(i, missedAt = '') {
   const meta = itemMeta(i);
-  return `<button type="button" class="ln-main" data-item="${i.id}"><span class="ln-name" dir="auto">${esc(i.name)}${i.heart ? heartIcon() : ''}</span>${meta ? `<span class="ln-meta" dir="auto">${esc(meta)}</span>` : ''}</button>`;
+  return `<button type="button" class="ln-main" data-item="${i.id}"><span class="ln-name" dir="auto">${esc(i.name)}${i.heart ? heartIcon() : ''}</span>${meta ? `<span class="ln-meta" dir="auto">${esc(meta)}</span>` : ''}${missedAt ? missedTag(missedAt) : ''}</button>`;
 }
 
 function cartLine(s, line) {
   const i = itemIn(s, line.itemId);
   if (!i) return '';
-  return `<div class="ln">${itemMain(i)}
+  return `<div class="ln">${itemMain(i, line.missedAt)}
     <span class="qty"><button type="button" data-qty="${i.id}" data-by="-1" aria-label="One less ${esc(i.name)}">−</button><output aria-live="polite">${line.qty}</output><button type="button" data-qty="${i.id}" data-by="1" aria-label="One more ${esc(i.name)}">+</button></span>
     ${whoDot(line.addedBy)}</div>`;
 }
@@ -3929,11 +3945,127 @@ function storesRowHtml() {
 const amount = (n) => Number(n || 0).toFixed(2);
 const aed = (n) => `<span class="money"><span class="cur">AED</span>${amount(n)}</span>`;
 
+// ------------------------------------------------ Not in this basket
+// Each thing the basket doesn't fully cover gets a red ✕ line under the items: why, and the
+// cheapest other store that has it. It stays on the list after "Yes, ordered" unless dropped
+// (the server does the same in markOrdered).
+
+const ICON_X = '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5l6 6M11 5l-6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
+const GAPS_SHOWN = 4;
+const missedTag = (store) => `<span class="ln-missed" dir="auto">Missed at ${esc(shortStore(store))}</span>`;
+const droppedKeys = (s) => new Set(((s.request && s.request.dropped) || []).map(shopKey));
+
+/** What basket b doesn't fully cover: { name, why, short, alt: { store, total } | null }. short: how many it did get. */
+function gapsOf(s, b) {
+  const gaps = [];
+  const here = shortStore(b.stores[0] || b.option);
+  const others = (s.baskets || []).filter((o) => o !== b);
+  const elsewhere = (name) => {
+    let best = null;
+    others.forEach((o) => o.lines.forEach((l) => {
+      if (shopKey(l.item) !== shopKey(name) || !['found', 'swapped'].includes(l.status) || l.total == null) return;
+      if (!best || l.total < best.total) best = { store: shortStore(o.stores[0] || o.option), total: l.total };
+    }));
+    return best;
+  };
+  const add = (name, why, short = null) => {
+    if (!name || gaps.some((g) => shopKey(g.name) === shopKey(name))) return;
+    const alt = short == null ? elsewhere(name) : null;
+    const nowhere = why === 'not sold' && !alt && others.length > 0;
+    gaps.push({ name, short, alt, why: why === 'not sold' ? (nowhere ? 'Not at any store' : `Not at ${here}`) : why });
+  };
+  b.lines.forEach((l) => {
+    if (l.status === 'not sold') add(l.item, 'not sold');
+    else if (l.status === 'out of stock') add(l.item, 'Out of stock');
+    else if (l.status === 'unsure' && l.total == null) add(l.item, 'No good match');
+    else if (l.status === 'short') {
+      const want = s.cart.map((c) => ({ c, i: itemIn(s, c.itemId) })).find((x) => x.i && shopKey(x.i.name) === shopKey(l.item));
+      add(l.item, want ? `Only ${l.qty} of ${want.c.qty} in stock` : 'Not enough in stock', l.qty);
+    }
+  });
+  b.missing.forEach((m) => add(m, 'not sold'));
+  return gaps;
+}
+
+/** The cart lines that carry over once basket b is ordered: what's still needed, tagged with the store. */
+function carryOver(s, b) {
+  const dropped = droppedKeys(s);
+  const gaps = gapsOf(s, b).filter((g) => !dropped.has(shopKey(g.name)));
+  const store = b.stores[0] || b.option;
+  const out = [];
+  s.cart.forEach((line) => {
+    const i = itemIn(s, line.itemId);
+    const g = i && gaps.find((x) => shopKey(x.name) === shopKey(i.name));
+    if (!g || out.some((o) => o.itemId === line.itemId)) return;
+    const qty = g.short == null ? line.qty : line.qty - g.short;
+    if (qty > 0) out.push({ ...line, qty, missedAt: store });
+  });
+  return out;
+}
+
+/** "5 of 6 in" in red, or "all 6 in" in green, for the basket's header. */
+function countHtml(s, gaps) {
+  const n = s.cart.length;
+  if (!n) return '';
+  const missing = gaps.filter((g) => g.short == null).length;
+  if (gaps.length) return ` · <span class="short">${n - missing} of ${n} in</span>`;
+  return ` · <span class="all">${n > 1 ? `all ${n} in` : 'all in'}</span>`;
+}
+
+/** What waits on the list, for the line under the checkout button ('' when nothing does). */
+function waitingLine(s, gaps) {
+  const dropped = droppedKeys(s);
+  const left = gaps.filter((g) => !dropped.has(shopKey(g.name)));
+  if (!left.length) return '';
+  return left.length === 1 ? `${left[0].name} waits on your list.` : `${left.length} things wait on your list.`;
+}
+
+function gapsHtml(s, b, gaps) {
+  if (!gaps.length) return '';
+  const dropped = droppedKeys(s);
+  const all = shop.gapsOpen || gaps.length <= GAPS_SHOWN + 1;
+  const rows = (all ? gaps : gaps.slice(0, GAPS_SHOWN)).map((g) => {
+    const off = dropped.has(shopKey(g.name));
+    const where = g.alt ? ` · ${esc(g.alt.store)}&nbsp;${amount(g.alt.total)}` : '';
+    return `<div class="gap${off ? ' off' : ''}"><span class="x">${ICON_X}</span><span class="t" dir="auto"><b>${esc(g.name)}</b> <i>${esc(g.why)}${where}</i></span>`
+      + `<button type="button" class="gapdrop" data-drop="${esc(g.name)}" aria-pressed="${off}" aria-label="${off ? `Keep ${esc(g.name)} on the list` : `Drop ${esc(g.name)}`}">${off ? 'Undo' : 'Drop'}</button></div>`;
+  }).join('');
+  const more = all ? '' : `<button type="button" class="gapmore" data-gaps-more>+${gaps.length - GAPS_SHOWN} more</button>`;
+  // One store with everything is worth a word; we still never split an order.
+  const names = s.cart.map((c) => itemIn(s, c.itemId)).filter(Boolean).map((i) => shopKey(i.name));
+  const hasAll = (o) => names.length && names.every((k) => o.lines.some((l) => shopKey(l.item) === k && ['found', 'swapped'].includes(l.status) && l.total != null));
+  const whole = (s.baskets || []).filter((o) => o !== b && o.total != null && hasAll(o)).sort((x, y) => x.total - y.total)[0];
+  const diff = whole && b.total != null ? whole.total - b.total : null;
+  const howMany = s.cart.length > 1 ? `all ${s.cart.length}` : 'everything';
+  const nudge = whole ? `<button type="button" class="gapnudge" data-basket-option="${esc(whole.option)}">${esc(shortStore(whole.stores[0] || whole.option))} has ${howMany}${diff > 0 ? ` for AED ${amount(diff)} more` : ''} ›</button>` : '';
+  const left = gaps.filter((g) => !dropped.has(shopKey(g.name))).length;
+  const foot = !left ? (gaps.length === 1 ? "Dropped. It comes off the list when you order." : 'Dropped. They come off the list when you order.')
+    : gaps.length === 1 ? 'Stays on your list for next time.'
+      : left === gaps.length ? 'They stay on your list for next time.' : "Anything you don't drop stays on your list.";
+  return `<hr><div class="gaps" role="group" aria-label="Not in this basket">${rows}${more}${nudge}<p class="gapfoot">${foot}</p></div>`;
+}
+
+function setDropped(name, dropped) {
+  const key = shopKey(name);
+  mutate({
+    label: dropped ? 'Drop' : 'Keep on the list',
+    key: `drop:${key}`,
+    apply: (data) => {
+      const d = shopData(data);
+      if (!d || !d.request) return;
+      const list = (d.request.dropped || []).filter((n) => shopKey(n) !== key);
+      if (dropped) list.push(name);
+      d.request.dropped = list;
+    },
+    send: () => run('setDropped', name, dropped, SLIM),
+  });
+  haptic();
+  if (dropped) toast(`${name} dropped`, [{ label: 'Undo', fn: () => setDropped(name, false) }], 5000);
+}
+
 /** Ready: reads like a store's order summary. Each saving sits where it happened. */
-function receiptHtml(s, b) {
+function receiptHtml(s, b, gaps = gapsOf(s, b)) {
   const lines = b.lines.filter((l) => !['not sold', 'out of stock'].includes(l.status) && l.total != null);
-  const gone = b.lines.filter((l) => !lines.includes(l)).map((l) => l.item);
-  b.missing.forEach((m) => { if (!gone.some((g) => shopKey(g) === shopKey(m))) gone.push(m); });
   let html = lines.map((l, i) => {
     const alt = l.status === 'swapped' || l.status === 'unsure';
     const pack = [l.pack, l.qty > 1 ? `×${l.qty}` : ''].filter(Boolean).join(' ');
@@ -3941,7 +4073,7 @@ function receiptHtml(s, b) {
     return `<div class="rl"><span dir="auto">${esc(l.item)}${pack ? ` <i>${esc(pack)}</i>` : ''}${alt ? `<button type="button" class="alt" data-alt="${i}" aria-expanded="false" aria-label="Alternative: tap for why">⇄ Alt</button>` : ''}</span><span class="money">${was}${amount(l.total)}</span></div>`
       + (alt ? `<div class="rl note" data-alt-note="${i}" hidden dir="auto">⇄ ${esc(l.status === 'unsure' ? 'Check this one' : 'Alternative')}${l.product ? `: ${l.product}` : ''}${l.note ? `. ${capFirst(l.note)}` : ''}</div>` : '');
   }).join('');
-  gone.forEach((g) => { html += `<div class="rl note"><span dir="auto">${esc(g)}: not in this basket</span></div>`; });
+  html += gapsHtml(s, b, gaps);
   html += '<hr>';
   if (b.subtotal != null) html += `<div class="rl sm"><span>Items</span><span class="money">${amount(b.subtotal)}</span></div>`;
   if (b.delivery != null) html += `<div class="rl sm"><span>Delivery and fees</span><span class="money">${b.delivery ? amount(b.delivery) : 'Free'}</span></div>`;
@@ -4003,19 +4135,21 @@ function stageHtml(s, stage, dock) {
     const old = b.checkedOn && b.checkedOn !== today();
     const links = b.links.length ? b.links : [];
     const checkedOut = memo.get('checkout') === r.id;
+    const gaps = gapsOf(s, b);
+    const waits = waitingLine(s, gaps);
     if (checkedOut || !links.length) {
       dock.push(`<div class="whose">Did you order it?</div><div class="ask"><button type="button" class="secondary" data-ordered="later">Not yet</button><button type="button" class="primary" data-ordered="yes">Yes, ordered</button></div>`,
         `<button type="button" class="ghostbtn" data-ordered="elsewhere">We went another way</button>`);
     } else {
       links.forEach((k, i) => dock.push(`<a class="${i ? 'secondary' : 'primary'}" href="${esc(k.url)}" target="_blank" rel="noopener" data-checkout>Check out at ${esc(shortStore(k.store) || store)} ↗</a>`));
-      dock.push(`<span class="whose">Opens ${esc(runnerName === state.data.me.name ? 'your' : `${runnerName}'s`)} ${esc(links.length > 1 ? 'carts' : `${store} cart`)}. You place the order.</span>`,
+      dock.push(`<span class="whose">Opens ${esc(runnerName === state.data.me.name ? 'your' : `${runnerName}'s`)} ${esc(links.length > 1 ? 'carts' : `${store} cart`)}. ${waits ? `<b>${esc(waits)}</b>` : 'You place the order.'}</span>`,
         '<button type="button" class="ghostbtn" data-pull>Change the list</button>');
     }
     const pickNote = b.pick ? 'Best basket' : 'Your choice';
-    return `<div class="stage-head">${storeLogo(b.stores[0] || name, true)}<div><h2 class="title-l" dir="auto">${esc(name)}</h2><small>${esc(pickNote)}${b.checkedOn ? ` · checked ${esc(b.checkedOn === today() ? 'today' : shortDate(b.checkedOn))}` : ''}</small></div>
+    return `<div class="stage-head">${storeLogo(b.stores[0] || name, true)}<div><h2 class="title-l" dir="auto">${esc(name)}</h2><small>${esc(pickNote)}${countHtml(s, gaps)}${b.checkedOn ? ` · checked ${esc(b.checkedOn === today() ? 'today' : shortDate(b.checkedOn))}` : ''}</small></div>
         <svg width="40" height="42" viewBox="-26 -22 52 56" aria-hidden="true"><g class="land">${mel({ full: true })}</g></svg></div>
       ${old ? '<div class="stale"><span>Prices can move overnight.</span><button type="button" class="usual-btn" data-fresh>Get fresh prices</button></div>' : ''}
-      ${receiptHtml(s, b)}
+      ${receiptHtml(s, b, gaps)}
       ${b.why ? `<p class="why rise r2" dir="auto">${esc(b.why)}</p>` : ''}
       ${othersHtml(s, b)}`;
   }
@@ -4036,9 +4170,18 @@ function stageHtml(s, stage, dock) {
       <div class="stage-card">
         ${r.saved ? `<div class="st-row"><b>Saved this run</b><b class="money" style="color:var(--done)">AED ${amount(r.saved)}</b></div>` : ''}
         <div class="st-row muted"><span>Saved this month</span><span class="money">AED ${amount(s.savedMonth)}</span></div></div>
-      <div class="stage-card"><div class="st-row"><b>List cleared</b></div><span class="muted">Ready for the next shop.</span></div>`;
+      ${carriedHtml(s)}`;
   }
   return '';
+}
+
+/** After ordering: what the basket didn't have is already on the next list. */
+function carriedHtml(s) {
+  const left = s.cart.filter((l) => l.missedAt).map((l) => ({ l, i: itemIn(s, l.itemId) })).filter((x) => x.i);
+  if (!left.length) return '<div class="stage-card"><div class="st-row"><b>List cleared</b></div><span class="muted">Ready for the next shop.</span></div>';
+  return `<div class="stage-card"><div class="st-row"><b>Already on your next list</b></div>
+    ${left.map(({ l, i }) => `<div class="carried"><span dir="auto">${esc(i.name)}${l.qty > 1 ? ` ×${l.qty}` : ''}</span>${missedTag(l.missedAt)}</div>`).join('')}
+    <span class="muted">Everything else is cleared. Claude looks again next run.</span></div>`;
 }
 
 function pullBack() {
@@ -4088,6 +4231,7 @@ function answerOrdered(answer) {
   }
   const pick = basketPick(s);
   const saved = answer === 'yes' && pick ? pick.saved || 0 : 0;
+  const carried = answer === 'yes' && pick ? carryOver(s, pick) : [];
   mutate({
     label: answer === 'yes' ? 'Ordered it' : 'Went another way',
     apply: (data) => {
@@ -4097,7 +4241,7 @@ function answerOrdered(answer) {
       d.request.finished = householdNow().replace('T', ' ');
       d.request.saved = saved || null;
       d.savedMonth = Math.round(((d.savedMonth || 0) + saved) * 100) / 100;
-      d.cart = [];
+      d.cart = carried.map((l) => ({ ...l }));
       d.locked = false;
     },
     send: () => run('markOrdered', answer, SLIM),
@@ -4219,7 +4363,7 @@ function renderShop() {
   // Arrivals play once, when a stage starts; later redraws (a refresh every minute) stay still.
   const fresh = shop.stage !== `${stage}:${s.request ? s.request.id : ''}`;
   shop.stage = `${stage}:${s.request ? s.request.id : ''}`;
-  if (fresh) shop.othersOpen = false;
+  if (fresh) { shop.othersOpen = false; shop.gapsOpen = false; }
   $('#shop-find').hidden = locked;
   $('#stage-dock').hidden = !dock.length;
   $('#stage-dock-in').innerHTML = dock.join('');
@@ -4420,6 +4564,9 @@ $('#v-shop').addEventListener('click', (e) => {
     setTimeout(renderShop, 600);
     return;
   }
+  const drop = e.target.closest('[data-drop]');
+  if (drop) { setDropped(drop.dataset.drop, drop.getAttribute('aria-pressed') !== 'true'); return; }
+  if (e.target.closest('[data-gaps-more]')) { shop.gapsOpen = true; renderShop(); return; }
   const alt = e.target.closest('[data-alt]');
   if (alt) {
     const note = $(`[data-alt-note="${alt.dataset.alt}"]`, $('#shop-list'));

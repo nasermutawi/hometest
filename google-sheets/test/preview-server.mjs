@@ -27,13 +27,13 @@ if (process.env.SHOP !== 'off') {
 // BASKETS=demo: a finished price run (like the first real one, 23 Nov), to see the basket sheet.
 if (process.env.SHOP !== 'off' && process.env.BASKETS === 'demo') {
   const key = gas.context.keyFor_(owner, false);
-  [[{ name: 'Eggs', size: '12 pack', brand: 'Organic' }, 1], [{ name: 'Organic chicken breasts' }, 1], [{ name: 'Blueberries', size: '1 kg' }, 1]]
+  [[{ name: 'Eggs', size: '12 pack', brand: 'Organic' }, 1], [{ name: 'Organic chicken breasts' }, 1], [{ name: 'Blueberries', size: '1 kg' }, 1], [{ name: 'Egg whites' }, 1]]
     .forEach(([item, qty]) => gas.api(key, 'addToCart', item, qty, { slim: true }));
   gas.api(key, 'requestPrices', { slim: true });
   gas.gsheet('Requests').getRange(2, 2).setValue('ready');
   const b = gas.groceries.insertSheet('Baskets');
   [['Request ID', 'Option', 'Store', 'Items found', 'Missing', 'Subtotal (AED)', 'Delivery (AED)', 'Credit (AED)', 'Total (AED)', 'Pick', 'Filled', 'Why', 'Cart link', 'Checked on', 'Logged by'],
-    [1, 'Deliveroo HOP', 'Deliveroo Hop', 3, '', 183.67, 3.95, 18.37, 169.25, 'Yes', 'Yes', 'Cheapest: AED 28 less than Kibsons before credit. Organic eggs 2.34 / egg; free delivery with Plus, 3.95 service fee, 10% credit back over AED 80. Eggs are a 10-pack, not 12.', 'https://deliveroo.ae/en/menu/Dubai/hopmc/deliveroo-hop-motor-city', day(0), 'Naser'],
+    [1, 'Deliveroo HOP', 'Deliveroo Hop', 3, 'Egg whites', 183.67, 3.95, 18.37, 169.25, 'Yes', 'Yes', 'Cheapest: AED 28 less than Kibsons before credit. Organic eggs 2.34 / egg; free delivery with Plus, 3.95 service fee, 10% credit back over AED 80. Eggs are a 10-pack, not 12.', 'https://deliveroo.ae/en/menu/Dubai/hopmc/deliveroo-hop-motor-city', day(0), 'Naser'],
     [1, 'Kibsons', 'Kibsons', 3, '', 207.76, 8, 0, 215.76, '', 'No', 'Only store with an organic 12-pack (55.86), but chicken 78.10 and eggs cost more.', 'https://www.kibsons.com/en/cart', day(0), 'Naser'],
     [1, 'Spinneys', 'Spinneys', 2, 'Organic chicken breasts', 171.5, 0, 0, 171.5, '', 'No', 'No organic chicken breast; blueberries 13.05 / 100 g.', 'https://deliveroo.ae/en/menu/Dubai/marina-west/spinneys-marina', day(0), 'Naser']]
     .forEach((r) => b.appendRow(r));
@@ -43,6 +43,8 @@ if (process.env.SHOP !== 'off' && process.env.BASKETS === 'demo') {
     [1, 'Deliveroo Hop', 'Organic chicken breasts', 1, 'The Meat Avenue - Organic Chicken Breast 500g', '500 g', 63.75, 63.75, '12.75 / 100 g', 'found', '', day(0), 'Naser', 69],
     [1, 'Deliveroo Hop', 'Blueberries', 1, 'Blueberries 500g', '500 g', 47.28, 47.28, '9.46 / 100 g', 'found', '', day(0), 'Naser'],
     [1, 'Deliveroo Hop', 'Blueberries', 1, "Driscoll's Blueberries 500g", '500 g', 49.2, 49.2, '9.84 / 100 g', 'found', '', day(0), 'Naser'],
+    [1, 'Deliveroo Hop', 'Egg whites', 1, '', '', '', '', '', 'not sold', '', day(0), 'Naser'],
+    [1, 'Kibsons', 'Egg whites', 1, 'Egg whites 1 L', '1 L', 12.75, 12.75, '1.28 / 100 ml', 'found', '', day(0), 'Naser'],
     [1, 'Kibsons', 'Eggs', 1, 'Organic Eggs (Ireland) 12 eggs', '12 eggs', 55.86, 55.86, '4.66 / egg', 'found', '', day(0), 'Naser'],
     [1, 'Spinneys', 'Organic chicken breasts', 1, '', '', '', '', '', 'not sold', 'only non-organic', day(0), 'Naser']]
     .forEach((r) => l.appendRow(r));
