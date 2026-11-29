@@ -1101,7 +1101,6 @@ function perfEnd(entry, result, serverMs) {
 const SLIM = { slim: true };
 const QUIET_AFTER_WRITE = 3000;
 const REFRESH_EVERY = 60000;
-const SHOP_RUN_EVERY = 20000;
 // refreshing: when the refresh on its way started (0: none). wokeAt: when the app last came back to
 // the front; a refresh that started before then may be frozen, so a new one goes ahead anyway.
 const sync = { base: null, ops: [], sending: null, lastWrite: 0, version: 0, ids: new Map(), seq: 0, refreshing: 0, wokeAt: 0, nowAt: Date.now(), wake: null };
@@ -4519,13 +4518,7 @@ $('#v-shop').addEventListener('click', (e) => {
 
 // The other person's changes arrive when the app opens or comes back to the front, and every
 // minute while it's showing. Live updates between phones aren't needed.
-// While Claude is hunting, Shopping checks the cart more often, so "Claude's on it" turns into the
-// basket soon after it's ready.
 setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_EVERY);
-setInterval(() => {
-  const r = shopData() && shopData().request;
-  if (!document.hidden && state.view === 'shop' && r && ['waiting', 'running'].includes(r.status)) loadShopping();
-}, SHOP_RUN_EVERY);
 /** The app is back on screen: whatever was on its way before may be frozen, so fetch afresh. */
 function wakeUp() {
   sync.wokeAt = Date.now();
