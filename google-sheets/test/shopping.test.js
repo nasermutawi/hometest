@@ -56,7 +56,7 @@ test('first visit adds the Items and Requests tabs and the cart columns, keeping
   assert.deepEqual(gas.groceries.getSheets().map((s) => s.name),
     ['Read me', 'Order history', 'Item insights', 'Shopping list', 'Store rules', 'Favourites', 'Items', 'Requests']);
   assert.deepEqual(gas.gsheet('Shopping list').data[0],
-    ['Item', 'Qty', 'Added by', 'Added on', '1st choice store', '2nd choice store', 'Notes', 'Status', 'Size', 'Brand', 'Item ID']);
+    ['Item', 'Qty', 'Added by', 'Added on', '1st choice store', '2nd choice store', 'Notes', 'Status', 'Size', 'Brand', 'Item ID', 'Missed at']);
 });
 
 test('typing a new thing adds it to the catalogue and the cart in one step, with its aisle and who added it', () => {
@@ -158,7 +158,7 @@ test('Get prices parks one waiting request for Claude, and never orders anything
   setSettingIn(gas.gsheet('Settings') || gas.groceries.insertSheet('Settings'), 'baskets.runner', 'Sandi');
   const shop = api('nas', 'requestPrices', SLIM).shopping;
   assert.equal(shop.runner, 'Sandi');
-  assert.deepEqual(shop.request, { id: 1, status: 'waiting', askedBy: 'Naser', askedOn: '2026-11-22 10:00', note: '', started: '', finished: '', saved: null });
+  assert.deepEqual(shop.request, { id: 1, status: 'waiting', askedBy: 'Naser', askedOn: '2026-11-22 10:00', note: '', started: '', finished: '', saved: null, dropped: [] });
   assert.equal(shop.locked, true, 'the list is with Claude now');
   assert.equal(shop.after, '18:00', 'the scheduled run starts at 18:00 unless baskets.after says otherwise');
   assert.equal(gas.grows('Requests')[0].Items, 'Blueberries 1.5 kg ×1; Chicken breast 1 kg (Al Ain) ×2');
@@ -387,6 +387,57 @@ test('Ordered it? "we went another way" clears the cart without counting a savin
   assert.deepEqual(gas.grows('Shopping list').map((r) => r.Status), ['Done', 'Done']);
   assert.equal(gas.grows('Requests')[0].Note, 'Sandi went another way');
   assert.throws(() => api('sandi', 'markOrdered', 'maybe', SLIM), /yes or elsewhere/);
+});
+
+/** pricedRun plus egg whites (HOP doesn't sell them) and 2 chicken breasts (HOP had 1). */
+function gappyRun() {
+  const h = household();
+  h.api('sandi', 'addToCart', { name: 'Organic eggs' }, 1, SLIM);
+  h.api('sandi', 'addToCart', { name: 'Egg whites' }, 1, SLIM);
+  h.api('nas', 'addToCart', { name: 'Chicken breast' }, 2, SLIM);
+  h.api('sandi', 'requestPrices', SLIM);
+  const b = h.gas.groceries.insertSheet('Baskets');
+  [BASKET_HEAD,
+    [1, 'Deliveroo HOP', 'Deliveroo Hop', 2, 'Egg whites', '64.50', '0', '0', '64.50', 'Yes', 'Yes', '', '', '2026-11-22', 'Naser'],
+    [1, 'Kibsons', 'Kibsons', 3, '', '120.00', '8', '0', '128.00', '', 'No', '', '', '2026-11-22', 'Naser']]
+    .forEach((r) => b.appendRow(r));
+  const l = h.gas.groceries.insertSheet('Basket lines');
+  [LINE_HEAD,
+    [1, 'Deliveroo Hop', 'Organic eggs', 1, 'Eggs 12', '12 eggs', '26.50', '26.50', '', 'found', '', '2026-11-22', 'Naser', ''],
+    [1, 'Deliveroo Hop', 'Egg whites', 1, '', '', '', '', '', 'not sold', '', '2026-11-22', 'Naser', ''],
+    [1, 'Deliveroo Hop', 'Chicken breast', 1, 'Al Ain 1 kg', '1 kg', '38.00', '38.00', '', 'short', 'only 1 left', '2026-11-22', 'Naser', ''],
+    [1, 'Kibsons', 'Egg whites', 1, 'Egg whites 1 L', '1 L', '12.75', '12.75', '', 'found', '', '2026-11-22', 'Naser', '']]
+    .forEach((r) => l.appendRow(r));
+  h.gas.gsheet('Requests').getRange(2, 2).setValue('ready');
+  return h;
+}
+
+test('Yes, ordered keeps what the pick did not have on the list, tagged with the store, and only what is still needed', () => {
+  const { gas, api } = gappyRun();
+  const shop = api('nas', 'markOrdered', 'yes', SLIM).shopping;
+  assert.deepEqual(shop.cart.map((l) => [nameOf(shop, l), l.qty, l.missedAt]), [['Egg whites', 1, 'Deliveroo Hop'], ['Chicken breast', 1, 'Deliveroo Hop']]);
+  assert.equal(shop.locked, false);
+  assert.deepEqual(gas.grows('Shopping list').map((r) => [r.Item, r.Status, r.Qty]),
+    [['Organic eggs', 'Ordered', 1], ['Egg whites', 'Needed', 1], ['Chicken breast', 'Needed', 1]]);
+});
+
+test('Drop takes a missing thing off the next list, Undo puts it back, from either phone', () => {
+  const { gas, api } = gappyRun();
+  assert.deepEqual(api('nas', 'getShopping').request.dropped, []);
+  assert.deepEqual(api('sandi', 'setDropped', 'Egg whites', true, SLIM).shopping.request.dropped, ['Egg whites']);
+  api('nas', 'setDropped', 'egg whites', true, SLIM);
+  assert.equal(gas.grows('Requests')[0].Dropped, 'egg whites', 'the same thing twice is still one drop');
+  assert.deepEqual(api('nas', 'setDropped', 'Egg whites', false, SLIM).shopping.request.dropped, []);
+  api('sandi', 'setDropped', 'Egg whites', true, SLIM);
+  const shop = api('nas', 'markOrdered', 'yes', SLIM).shopping;
+  assert.deepEqual(shop.cart.map((l) => nameOf(shop, l)), ['Chicken breast']);
+  assert.equal(gas.grows('Shopping list')[1].Status, 'Ordered');
+  assert.throws(() => api('nas', 'setDropped', 'Chicken breast', true, SLIM), /no basket waiting/);
+});
+
+test('"We went another way" carries nothing over', () => {
+  const { api } = gappyRun();
+  assert.deepEqual(api('sandi', 'markOrdered', 'elsewhere', SLIM).shopping.cart, []);
 });
 
 test('Change the list on a ready basket puts it aside, and a failed run unlocks the cart but keeps what was priced', () => {

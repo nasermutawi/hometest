@@ -653,8 +653,8 @@ const CART = 'Shopping list';
 const REQUESTS = 'Requests';
 const INSIGHTS = 'Item insights';
 const ITEM_COLUMNS = ['ID', 'Item', 'Size', 'Brand', 'Heart', 'Aisle', 'Added by', 'Added on'];
-const CART_COLUMNS = ['Item', 'Qty', 'Added by', 'Added on', '1st choice store', '2nd choice store', 'Notes', 'Status', 'Size', 'Brand', 'Item ID'];
-const REQUEST_COLUMNS = ['ID', 'Status', 'Asked by', 'Asked on', 'Items', 'Started', 'Finished', 'Note', 'Saved (AED)'];
+const CART_COLUMNS = ['Item', 'Qty', 'Added by', 'Added on', '1st choice store', '2nd choice store', 'Notes', 'Status', 'Size', 'Brand', 'Item ID', 'Missed at'];
+const REQUEST_COLUMNS = ['ID', 'Status', 'Asked by', 'Asked on', 'Items', 'Started', 'Finished', 'Note', 'Saved (AED)', 'Dropped'];
 // A request's Status, as the app and the melody-shopping-run skill use it:
 //   waiting → running → ready (or failed), then ordered / closed (Ordered it?) or pulled back.
 // While the newest request is waiting, running or ready, the cart is locked: it's what Claude is
@@ -915,7 +915,12 @@ function shoppingState_() {
     if (!(id > 0) || !list.some((i) => i.id === id)) return;
     const same = lines.find((x) => x.itemId === id);
     if (same) same.qty = Math.min(same.qty + qtyOf_(r.Qty), MAX_QTY);
-    else lines.push({ itemId: id, qty: qtyOf_(r.Qty), addedBy: String(r['Added by'] || '').trim() });
+    else {
+      const line = { itemId: id, qty: qtyOf_(r.Qty), addedBy: String(r['Added by'] || '').trim() };
+      const missed = String(r['Missed at'] || '').trim();
+      if (missed) line.missedAt = missed;
+      lines.push(line);
+    }
   });
 
   // "Usually by now": bought every N days, last bought N or more days ago, and not in the cart.
@@ -953,6 +958,7 @@ function shoppingState_() {
       id: Number(last.ID), status, askedBy: String(last['Asked by'] || '').trim(),
       askedOn: stamp_(last['Asked on']), note: String(last.Note || '').trim(),
       started: stamp_(last.Started), finished: stamp_(last.Finished), saved: numOrNull_(last['Saved (AED)']),
+      dropped: droppedOf_(last),
     } : null,
     locked: CART_LOCKED.includes(status),
     after: shopAfter_(),
@@ -1031,6 +1037,45 @@ function basketsFor_(requestId) {
 }
 
 const shopReply_ = () => slimReply_({ shopping: shoppingState_() });
+
+// ---------------------------------------------------------------- Not in this basket
+// What the pick couldn't get stays on the list after "Yes, ordered" (a short line keeps what's
+// still needed), tagged with the store that didn't have it, unless someone tapped Drop on it.
+const GAP_STATUSES = ['not sold', 'out of stock'];
+const droppedOf_ = (r) => String((r && r.Dropped) || '').split(/\s*;\s*/).filter(Boolean);
+
+/** The things a basket doesn't fully cover: { key, name, short } (short: how many are still needed, null for all). */
+function gapsOf_(b) {
+  const gaps = [];
+  const add = (name, short) => {
+    const key = itemKey_(name);
+    if (key && !gaps.some((g) => g.key === key)) gaps.push({ key, name, short });
+  };
+  b.lines.forEach((l) => {
+    if (GAP_STATUSES.includes(l.status) || (l.status === 'unsure' && l.total == null)) add(l.item, null);
+    else if (l.status === 'short') add(l.item, l.qty);
+  });
+  b.missing.forEach((m) => add(m, null));
+  return gaps;
+}
+
+/** Drop (or Undo): a missing thing doesn't carry over to the next list. Either phone, any time the basket is ready. */
+function setDropped(name, dropped, opts) {
+  fresh_();
+  requireMember_();
+  requireGroceries_();
+  const key = itemKey_(name);
+  if (!key) throw new Error('Drop needs the name of a missing thing.');
+  withLock_(() => {
+    const t = shopTable_(REQUESTS, REQUEST_COLUMNS);
+    const r = lastRequest_(t);
+    if (statusOf_(r) !== 'ready') throw new Error("There's no basket waiting on that any more. Pull down to refresh.");
+    const list = droppedOf_(r).filter((n) => itemKey_(n) !== key);
+    if (dropped) list.push(String(name).trim());
+    writeRow_(t, r._row, { ...r, Dropped: list.join('; ') });
+  });
+  return shopReply_();
+}
 
 function getShopping() {
   fresh_();
@@ -1184,7 +1229,22 @@ function markOrdered(answer, opts) {
     if (statusOf_(r) !== 'ready') throw new Error("There's no basket waiting on that any more. Pull down to refresh.");
     const pick = basketsFor_(r.ID).find((b) => b.pick) || null;
     const cart = shopTable_(CART, CART_COLUMNS);
-    cart.rows.filter(inCart_).forEach((row) => writeRow_(cart, row._row, { ...row, Status: yes ? 'Ordered' : 'Done' }));
+    const dropped = droppedOf_(r).map(itemKey_);
+    const gaps = yes && pick ? gapsOf_(pick).filter((g) => !dropped.includes(g.key)) : [];
+    const store = pick ? pick.stores[0] || pick.option : '';
+    const carried = new Set();
+    cart.rows.filter(inCart_).forEach((row) => {
+      const gap = gaps.find((g) => g.key === itemKey_(row.Item));
+      if (gap && !carried.has(gap.key)) {
+        carried.add(gap.key);
+        const left = gap.short == null ? qtyOf_(row.Qty) : qtyOf_(row.Qty) - gap.short;
+        if (left > 0) {
+          writeRow_(cart, row._row, { ...row, Qty: left, Status: 'Needed', 'Missed at': store });
+          return;
+        }
+      }
+      writeRow_(cart, row._row, { ...row, Status: yes ? 'Ordered' : 'Done' });
+    });
     const where = pick ? pick.option.replace(/^split:\s*/i, '') : '';
     writeRow_(t, r._row, {
       ...r, Status: yes ? 'ordered' : 'closed',
@@ -1221,6 +1281,7 @@ const API_FUNCTIONS = {
   requestPrices: (opts) => requestPrices(opts),
   pullBack: (opts) => pullBack(opts),
   markOrdered: (answer, opts) => markOrdered(answer, opts),
+  setDropped: (name, dropped, opts) => setDropped(name, dropped, opts),
   setRunner: (name, opts) => setRunner(name, opts),
   addPerson: (name, email) => addPerson(name, email),
   linkFor: (name, reset) => linkFor(name, reset),
